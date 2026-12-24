@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Smooth Text to HD Words Portrait</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: #040406;
+      color: #f6f6f8;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+    }
+
+    canvas#stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      display: block;
+    }
+
+    .hud {
+      position: fixed;
+      bottom: max(16px, env(safe-area-inset-bottom));
+      right: 16px;
+      z-index: 10;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .btn {
+      background: rgba(16, 16, 22, 0.82);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      backdrop-filter: blur(10px);
+      padding: 8px 13px;
+      border-radius: 999px;
+      font-size: 12px;
+      line-height: 1;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .btn:active {
+      transform: scale(0.96);
+    }
+
+    .hint-badge {
+      position: fixed;
+      top: max(14px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      background: rgba(16, 16, 22, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(8px);
+      padding: 6px 13px;
+      border-radius: 999px;
+      font-size: 11px;
+      color: rgba(246, 246, 248, 0.85);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <div class="hint-badge">Pinch / Scroll / + - to zoom</div>
+
+  <div class="hud">
+    <button id="zoomOutBtn" class="btn" type="button">-</button>
+    <button id="zoomInBtn" class="btn" type="button">+</button>
+    <button id="resetZoomBtn" class="btn" type="button">Reset</button>
+    <button id="soundBtn" class="btn" type="button">Sound: Off</button>
+    <button id="replayBtn" class="btn" type="button">Replay</button>
+  </div>
+
+  <audio id="bgMusic" src="song.mp3" loop preload="auto"></audio>
+
+  <script>
+    const CONFIG = {
+      photoSrc: "photo.jpg",
+      introText: "IN EVERY WORD, IT'S YOU",
+      phrases: [
+        "I love you",
+        "मैं तुमसे प्यार करता हूँ",
+        "Te amo",
+        "Je t'aime",
+        "Ich liebe dich",
+        "Ti amo",
+        "사랑해",
+        "愛してる",
+        "Я тебя люблю",
+        "मैं तुमसे प्यार करती हूँ"
+      ],
+      palette: [
+        [255, 115, 170], // Rose pink
+        [255, 180, 100], // Warm amber
+        [150, 200, 255], // Soft sky blue
+        [212, 150, 255], // Lavender
+        [255, 135, 125]  // Coral
+      ],
+      textHoldMs: 1450,
+      transitionMs: 3200
+    };
+
+    const canvas = document.getElementById("stage");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const zoomOutBtn = document.getElementById("zoomOutBtn");
+    const zoomInBtn = document.getElementById("zoomInBtn");
+    const resetZoomBtn = document.getElementById("resetZoomBtn");
+    const soundBtn = document.getElementById("soundBtn");
+    const replayBtn = document.getElementById("replayBtn");
+    const bgMusic = document.getElementById("bgMusic");
+
+    let viewW = window.innerWidth;
+    let viewH = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 3);
+
+    let portraitImg = null;
+    let cells = [];
+    let animId = null;
+    let seqStart = 0;
+    let soundOn = false;
+
+    // Manual zoom & pan state (no automatic camera zoom)
+    let targetZoom = 1.0;
+    let currentZoom = 1.0;
+    let targetPanX = 0;
+    let currentPanX = 0;
+    let targetPanY = 0;
+    let currentPanY = 0;
+
+    let activePointers = new Map();
+    let lastPinchDist = null;
+    let lastDragPos = null;
+
+    function resizeView() {
+      viewW = Math.max(320, window.innerWidth);
+      viewH = Math.max(480, window.innerHeight);
+      dpr = Math.min(window.devicePixelRatio || 1, 3);
+
+      canvas.width = Math.floor(viewW * dpr);
+      canvas.height = Math.floor(viewH * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+    }
+
+    function createFallbackPhoto() {
+      const off = document.createElement("canvas");
+      off.width = 1080;
+      off.height = 1440;
+      const octx = off.getContext("2d");
+
+      octx.fillStyle = "#060608";
+      octx.fillRect(0, 0, off.width, off.height);
+
+      const g = octx.createRadialGradient(540, 620, 40, 540, 660, 520);
+      g.addColorStop(0, "#f9fafb");
+      g.addColorStop(0.55, "#6b7280");
+      g.addColorStop(1, "#111827");
+      octx.fillStyle = g;
+      octx.beginPath();
+      octx.ellipse(540, 670, 320, 430, 0, 0, Math.PI * 2);
+      octx.fill();
+
+      octx.fillStyle = "#060608";
+      octx.beginPath();
+      octx.ellipse(440, 610, 66, 34, 0, 0, Math.PI * 2);
+      octx.ellipse(640, 610, 66, 34, 0, 0, Math.PI * 2);
+      octx.fill();
+
+      octx.fillStyle = "#ffffff";
+      octx.beginPath();
+      octx.arc(440, 610, 12, 0, Math.PI * 2);
+      octx.arc(640, 610, 12, 0, Math.PI * 2);
+      octx.fill();
+
+      const img = new Image();
+      img.src = off.toDataURL();
+      return img;
+    }
+
+    function loadPhoto(src) {
+      return new Promise((resolve) => {
+        const fb = createFallbackPhoto();
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => {
+          if (fb.complete) resolve(fb);
+          else fb.onload = () => resolve(fb);
+        };
+        img.src = src;
+      });
+    }
+
+    function sampleIntroTextPoints(text) {
+      const off = document.createElement("canvas");
+      off.width = Math.floor(viewW);
+      off.height = Math.floor(viewH);
+      const octx = off.getContext("2d");
+
+      const clean = (text || "IN EVERY WORD, IT'S YOU").trim();
+      const maxWidth = viewW * 0.86;
+      let fontSize = Math.max(20, Math.min(48, Math.floor(viewW / Math.max(10, clean.length * 0.6))));
+
+      octx.font = `600 ${fontSize}px system-ui, -apple-system, sans-serif`;
+      while (octx.measureText(clean).width > maxWidth && fontSize > 15) {
+        fontSize -= 2;
+        octx.font = `600 ${fontSize}px system-ui, -apple-system, sans-serif`;
+      }
+
+      octx.fillStyle = "#ffffff";
+      octx.textAlign = "center";
+      octx.textBaseline = "middle";
+      octx.fillText(clean, viewW / 2, viewH / 2);
+
+      const data = octx.getImageData(0, 0, off.width, off.height).data;
+      const pts = [];
+      const gap = 4;
+
+      for (let y = 0; y < off.height; y += gap) {
+        for (let x = 0; x < off.width; x += gap) {
+          if (data[(y * off.width + x) * 4 + 3] > 120) {
+            pts.push({ x, y });
+          }
+        }
+      }
+      return pts;
+    }
+
+    function buildHDCells(img) {
+      resizeView();
+      cells = [];
+
+      const textPts = sampleIntroTextPoints(CONFIG.introText);
+
+      const cols = viewW < 500 ? 104 : 146;
+      const aspect = viewH / viewW;
+      const rows = Math.max(88, Math.round(cols * aspect * 1.16));
+
+      const off = document.createElement("canvas");
+      off.width = cols;
+      off.height = rows;
+      const octx = off.getContext("2d");
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = "high";
+
+      octx.fillStyle = "#000000";
+      octx.fillRect(0, 0, cols, rows);
+
+      const padX = 0.035;
+      const padY = 0.045;
+      const availW = cols * (1 - padX * 2);
+      const availH = rows * (1 - padY * 2);
+      const scale = Math.min(availW / img.width, availH / img.height);
+
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      const dx = (cols - dw) / 2;
+      const dy = (rows - dh) / 2;
+      octx.drawImage(img, dx, dy, dw, dh);
+
+      const data = octx.getImageData(0, 0, cols, rows).data;
+      const cellW = viewW / cols;
+      const cellH = viewH / rows;
+
+      let idxCounter = 0;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const pIdx = (r * cols + c) * 4;
+          const rawLum = (0.299 * data[pIdx] + 0.587 * data[pIdx + 1] + 0.114 * data[pIdx + 2]) / 255;
+          const contrasted = Math.max(0, Math.min(1, (rawLum - 0.5) * 1.3 + 0.5));
+
+          if (rawLum > 0.06) {
+            const tx = (c + 0.5) * cellW;
+            const ty = (r + 0.5) * cellH;
+
+            // Start directly on the intro text points so transition is silky smooth
+            const tp = textPts.length > 0
+              ? textPts[idxCounter % textPts.length]
+              : { x: viewW * 0.5, y: viewH * 0.5 };
+
+            // Gentle organic wave offset for silky flow
+            const waveAngle = (tx / viewW) * Math.PI * 2 + (ty / viewH) * Math.PI;
+            const swayX = Math.cos(waveAngle) * 18;
+            const swayY = Math.sin(waveAngle) * 18;
+
+            const phrase = CONFIG.phrases[idxCounter % CONFIG.phrases.length];
+            const rgb = CONFIG.palette[idxCounter % CONFIG.palette.length];
+
+            // Stagger by horizontal/vertical position for flowing transition
+            const spatialDelay = Math.min(0.28, (Math.abs(tx - viewW * 0.5) / (viewW * 0.5)) * 0.18 + Math.random() * 0.1);
+
+            cells.push({
+              sx: tp.x,
+              sy: tp.y,
+              swayX,
+              swayY,
+              tx,
+              ty,
+              lum: contrasted,
+              phrase,
+              rgb,
+              cellW,
+              cellH,
+              delay: spatialDelay
+            });
+            idxCounter++;
+          }
+        }
+      }
+    }
+
+    function easeOutCubic(t) {
+      return 1 - Math.pow(1 - t, 3);
+    }
+
+    function easeInOutQuint(t) {
+      return t < 0.5
+        ? 16 * t * t * t * t * t
+        : 1 - Math.pow(-2 * t + 2, 5) / 2;
+    }
+
+    function updateSmoothCamera() {
+      const lerp = 0.14;
+      currentZoom += (targetZoom - currentZoom) * lerp;
+      currentPanX += (targetPanX - currentPanX) * lerp;
+      currentPanY += (targetPanY - currentPanY) * lerp;
+    }
+
+    function clampCamera() {
+      targetZoom = Math.max(0.85, Math.min(6.5, targetZoom));
+      const maxPanX = viewW * Math.max(0.2, (targetZoom - 1) * 0.55);
+      const maxPanY = viewH * Math.max(0.2, (targetZoom - 1) * 0.55);
+      targetPanX = Math.max(-maxPanX, Math.min(maxPanX, targetPanX));
+      targetPanY = Math.max(-maxPanY, Math.min(maxPanY, targetPanY));
+    }
+
+    function drawIntroTextOverlay(alpha, yLift) {
+      const clean = (CONFIG.introText || "IN EVERY WORD, IT'S YOU").trim();
+      const maxWidth = viewW * 0.86;
+      let fontSize = Math.max(20, Math.min(48, Math.floor(viewW / Math.max(10, clean.length * 0.6))));
+
+      ctx.save();
+      ctx.font = `600 ${fontSize}px system-ui, -apple-system, sans-serif`;
+      while (ctx.measureText(clean).width > maxWidth && fontSize > 15) {
+        fontSize -= 2;
+        ctx.font = `600 ${fontSize}px system-ui, -apple-system, sans-serif`;
+      }
+
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(255, 255, 255, 0.25)";
+      ctx.shadowBlur = 16;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(clean, viewW * 0.5 + currentPanX, viewH * 0.5 + yLift + currentPanY);
+      ctx.restore();
+    }
+
+    function render(now) {
+      updateSmoothCamera();
+      const elapsed = now - seqStart;
+
+      ctx.fillStyle = "#040406";
+      ctx.fillRect(0, 0, viewW, viewH);
+
+      const textEnd = CONFIG.textHoldMs;
+      const colorFactor = Math.max(0, Math.min(1, (currentZoom - 1.2) / 1.3));
+
+      const cx = viewW * 0.5 + currentPanX;
+      const cy = viewH * 0.5 + currentPanY;
+
+      if (elapsed < textEnd) {
+        const fadeIn = Math.min(1, elapsed / 650);
+        const lift = (1 - easeOutCubic(fadeIn)) * 10;
+        drawIntroTextOverlay(easeOutCubic(fadeIn), lift);
+      } else {
+        const rawT = Math.min(1, (elapsed - textEnd) / CONFIG.transitionMs);
+        // Crossfade out the solid text label gently during first 25% of glide
+        const textFadeOut = Math.max(0, 1 - rawT * 4);
+        if (textFadeOut > 0.01) {
+          drawIntroTextOverlay(textFadeOut, 0);
+        }
+
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        for (let i = 0; i < cells.length; i++) {
+          const cell = cells[i];
+          const localT = Math.max(0, Math.min(1, (rawT - cell.delay) / Math.max(0.01, 1 - cell.delay)));
+          const e = easeInOutQuint(localT);
+
+          // Smooth arc curve with gentle sway that vanishes as it settles
+          const arcLift = Math.sin(e * Math.PI) * (1 - e);
+          const baseX = cell.sx + (cell.tx - cell.sx) * e + cell.swayX * arcLift;
+          const baseY = cell.sy + (cell.ty - cell.sy) * e + cell.swayY * arcLift;
+
+          const sx = cx + (baseX - viewW * 0.5) * currentZoom;
+          const sy = cy + (baseY - viewH * 0.5) * currentZoom;
+
+          if (sx < -110 || sx > viewW + 110 || sy < -50 || sy > viewH + 50) continue;
+
+          const baseSize = Math.min(cell.cellW, cell.cellH) * 0.72 * currentZoom;
+          if (baseSize < 1.8) continue;
+
+          const fontSize = Math.min(56, Math.max(3.5, baseSize));
+          const targetAlpha = Math.max(0.18, cell.lum);
+          const alpha = Math.min(1, (0.25 + 0.75 * e) * targetAlpha * (currentZoom > 2 ? 0.92 : 1.06));
+
+          const r = Math.round(248 * (1 - colorFactor) + cell.rgb[0] * colorFactor);
+          const g = Math.round(248 * (1 - colorFactor) + cell.rgb[1] * colorFactor);
+          const b = Math.round(252 * (1 - colorFactor) + cell.rgb[2] * colorFactor);
+
+          ctx.font = `600 ${fontSize.toFixed(2)}px system-ui, -apple-system, sans-serif`;
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+          ctx.fillText(cell.phrase, sx, sy);
+        }
+
+        ctx.restore();
+      }
+
+      animId = requestAnimationFrame(render);
+    }
+
+    function restartAnimation() {
+      targetZoom = 1.0;
+      targetPanX = 0;
+      targetPanY = 0;
+      seqStart = performance.now();
+    }
+
+    zoomInBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      targetZoom += 0.55;
+      clampCamera();
+    });
+
+    zoomOutBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      targetZoom -= 0.55;
+      clampCamera();
+    });
+
+    resetZoomBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      targetZoom = 1.0;
+      targetPanX = 0;
+      targetPanY = 0;
+    });
+
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.24 : -0.24;
+      targetZoom += delta;
+      clampCamera();
+    }, { passive: false });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size === 1) {
+        lastDragPos = { x: e.clientX, y: e.clientY };
+      } else if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        lastDragPos = null;
+      }
+      if (!soundOn) toggleSound(true);
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!activePointers.has(e.pointerId)) return;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (lastPinchDist && lastPinchDist > 0) {
+          targetZoom *= dist / lastPinchDist;
+          clampCamera();
+        }
+        lastPinchDist = dist;
+      } else if (activePointers.size === 1 && lastDragPos && targetZoom > 1.02) {
+        targetPanX += e.clientX - lastDragPos.x;
+        targetPanY += e.clientY - lastDragPos.y;
+        clampCamera();
+        lastDragPos = { x: e.clientX, y: e.clientY };
+      }
+    });
+
+    function endPointer(e) {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) lastPinchDist = null;
+      if (activePointers.size === 0) lastDragPos = null;
+    }
+
+    canvas.addEventListener("pointerup", endPointer);
+    canvas.addEventListener("pointercancel", endPointer);
+
+    let lastTap = 0;
+    canvas.addEventListener("click", () => {
+      const now = Date.now();
+      if (now - lastTap < 300) {
+        if (targetZoom > 1.3) {
+          targetZoom = 1.0;
+          targetPanX = 0;
+          targetPanY = 0;
+        } else {
+          targetZoom = 2.4;
+        }
+        clampCamera();
+      }
+      lastTap = now;
+    });
+
+    async function toggleSound(force = false) {
+      try {
+        if (!soundOn || force) {
+          await bgMusic.play();
+          soundOn = true;
+          soundBtn.textContent = "Sound: On";
+        } else {
+          bgMusic.pause();
+          soundOn = false;
+          soundBtn.textContent = "Sound: Off";
+        }
+      } catch (_) {}
+    }
+
+    soundBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleSound();
+    });
+
+    replayBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      restartAnimation();
+    });
+
+    window.addEventListener("resize", () => {
+      if (portraitImg) {
+        buildHDCells(portraitImg);
+      }
+    });
+
+    (async function init() {
+      resizeView();
+      portraitImg = await loadPhoto(CONFIG.photoSrc);
+      buildHDCells(portraitImg);
+      seqStart = performance.now();
+      animId = requestAnimationFrame(render);
+      toggleSound(true);
+    })();
+  </script>
+</body>
+</html>
