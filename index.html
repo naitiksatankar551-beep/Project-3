@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sorry Text Portrait — Interactive</title>
+  <style>
+    :root {
+      --bg: #050507;
+      --fg: #f4f4f6;
+      --accent: #ff2e55;
+      --muted: rgba(255, 255, 255, 0.45);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: 'Courier New', monospace;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+      user-select: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: grab;
+    }
+    canvas:active { cursor: grabbing; }
+
+    /* Subtle CRT scanlines + vignette */
+    .fx-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        repeating-linear-gradient(
+          to bottom,
+          rgba(255, 255, 255, 0.025) 0px,
+          rgba(255, 255, 255, 0.025) 1px,
+          transparent 2px,
+          transparent 4px
+        ),
+        radial-gradient(circle at center, transparent 52%, rgba(0, 0, 0, 0.72) 100%);
+      z-index: 5;
+    }
+
+    /* Minimal control bar */
+    .controls {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      background: rgba(10, 10, 14, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 8px 12px;
+      border-radius: 10px;
+      backdrop-filter: blur(8px);
+      font-size: 12px;
+    }
+
+    .controls label, .controls button, .controls select {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--fg);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: 0.2s;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    .controls label:hover, .controls button:hover, .controls select:hover {
+      background: rgba(255, 46, 85, 0.28);
+      border-color: var(--accent);
+    }
+    .controls select option {
+      background: #101016;
+      color: var(--fg);
+    }
+    .controls input[type="file"] { display: none; }
+    .controls input[type="text"] {
+      background: rgba(0, 0, 0, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: var(--fg);
+      padding: 5px 8px;
+      border-radius: 6px;
+      width: 130px;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    .controls input[type="range"] {
+      width: 80px;
+      accent-color: var(--accent);
+    }
+
+    /* Bottom editorial overlay & HUD */
+    .hud-bottom {
+      position: fixed;
+      bottom: 20px;
+      left: 0;
+      right: 0;
+      pointer-events: none;
+      text-align: center;
+      z-index: 8;
+    }
+    .hud-title {
+      font-family: Georgia, 'Times New Roman', serif;
+      font-style: italic;
+      font-size: clamp(24px, 4vw, 44px);
+      color: var(--accent);
+      text-shadow: 0 0 18px rgba(255, 46, 85, 0.55);
+      letter-spacing: 0.03em;
+    }
+    .hud-sub {
+      margin-top: 6px;
+      font-size: 11px;
+      letter-spacing: 0.22em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .hud-tags {
+      margin-top: 10px;
+      display: inline-flex;
+      gap: 16px;
+      font-size: 10px;
+      letter-spacing: 0.16em;
+      color: rgba(255, 255, 255, 0.35);
+    }
+    .hud-tags span.active {
+      color: var(--accent);
+      text-shadow: 0 0 8px rgba(255, 46, 85, 0.6);
+    }
+  </style>
+</head>
+<body>
+
+  <div class="controls">
+    <label for="imgUpload">Upload Photo</label>
+    <input id="imgUpload" type="file" accept="image/*" />
+    <input id="customWord" type="text" placeholder="Custom word (opt)" />
+    <span>Density</span>
+    <input id="density" type="range" min="60" max="220" value="150" />
+    <select id="colorMode" title="Color Mode">
+      <option value="color" selected>Color: Full</option>
+      <option value="crimson">Color: Crimson</option>
+      <option value="bw">Color: B&amp;W</option>
+    </select>
+    <button id="toggleMotion">Motion: ON</button>
+    <button id="toggleGhost">Ghost: ON</button>
+    <button id="toggleSpot">Spotlight: ON</button>
+    <button id="resetCam">Reset View</button>
+  </div>
+
+  <canvas id="scene"></canvas>
+  <div class="fx-overlay"></div>
+
+  <div class="hud-bottom">
+    <div class="hud-title" id="caption">please forgive me</div>
+    <div class="hud-sub">scroll to zoom · drag to pan · move cursor for spotlight</div>
+    <div class="hud-tags">
+      <span class="active">PORTRAIT</span>
+      <span>EYES</span>
+      <span>LIPS</span>
+      <span>CHEEK</span>
+      <span>19,000 WORDS</span>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d');
+    const offscreen = document.createElement('canvas');
+    const octx = offscreen.getContext('2d', { willReadFrequently: true });
+
+    const imgUpload = document.getElementById('imgUpload');
+    const customWordInput = document.getElementById('customWord');
+    const densityInput = document.getElementById('density');
+    const colorModeSelect = document.getElementById('colorMode');
+    const toggleMotionBtn = document.getElementById('toggleMotion');
+    const toggleGhostBtn = document.getElementById('toggleGhost');
+    const toggleSpotBtn = document.getElementById('toggleSpot');
+    const resetCamBtn = document.getElementById('resetCam');
+
+    const DEFAULT_CORPUS = [
+      "sorry", "I'm sorry", "forgive me", "माफ़ करो", "sorry yaar",
+      "ごめんね", "미안해", "對唔住", "lo siento", "désolé",
+      "scusa", "üzgünüm", "прости", "آسف", "क्षमा", "maaf"
+    ];
+
+    let corpus = [...DEFAULT_CORPUS];
+    let loadedImage = null;
+    let demoPortrait = null;
+    let grid = [];
+    let cols = 150;
+    let rows = 0;
+
+    // Camera state
+    let cam = { x: 0, y: 0, scale: 1 };
+    let isDragging = false;
+    let dragStart = { x: 0, y: 0 };
+
+    // Animation & visual toggles
+    let motionOn = true;
+    let ghostOn = true;
+    let spotlightOn = true;
+    let pointer = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+
+    function resize() {
+      canvas.width = window.innerWidth * devicePixelRatio;
+      canvas.height = window.innerHeight * devicePixelRatio;
+      canvas.style.width = window.innerWidth + 'px';
+      canvas.style.height = window.innerHeight + 'px';
+      ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+
+    // Colorful synthetic portrait fallback
+    function createDemoPortrait() {
+      const w = 440, h = 560;
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const g = c.getContext('2d');
+
+      const bgGrad = g.createLinearGradient(0, 0, w, h);
+      bgGrad.addColorStop(0, '#140914');
+      bgGrad.addColorStop(0.5, '#090912');
+      bgGrad.addColorStop(1, '#1a0a10');
+      g.fillStyle = bgGrad;
+      g.fillRect(0, 0, w, h);
+
+      // Warm-toned face
+      const faceGrad = g.createRadialGradient(w * 0.5, h * 0.43, 24, w * 0.5, h * 0.45, 180);
+      faceGrad.addColorStop(0, '#ffd4be');
+      faceGrad.addColorStop(0.55, '#d68a73');
+      faceGrad.addColorStop(1, '#2b151a');
+      g.fillStyle = faceGrad;
+      g.beginPath();
+      g.ellipse(w * 0.5, h * 0.45, 122, 162, 0, 0, Math.PI * 2);
+      g.fill();
+
+      // Hair framing
+      g.fillStyle = '#241826';
+      g.beginPath();
+      g.ellipse(w * 0.5, h * 0.36, 145, 155, 0, Math.PI, Math.PI * 2);
+      g.fill();
+
+      // Eyes
+      g.fillStyle = '#1b141a';
+      g.beginPath(); g.ellipse(w * 0.41, h * 0.40, 23, 11, -0.06, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(w * 0.59, h * 0.40, 23, 11, 0.06, 0, Math.PI * 2); g.fill();
+
+      g.fillStyle = '#6ec6ff';
+      g.beginPath(); g.arc(w * 0.41, h * 0.40, 6, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(w * 0.59, h * 0.40, 6, 0, Math.PI * 2); g.fill();
+
+      g.fillStyle = '#ffffff';
+      g.beginPath(); g.arc(w * 0.405, h * 0.395, 2.5, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(w * 0.585, h * 0.395, 2.5, 0, Math.PI * 2); g.fill();
+
+      // Soft cheek blush
+      const blush = g.createRadialGradient(w * 0.35, h * 0.50, 2, w * 0.35, h * 0.50, 48);
+      blush.addColorStop(0, 'rgba(255, 65, 108, 0.45)');
+      blush.addColorStop(1, 'rgba(255, 65, 108, 0)');
+      g.fillStyle = blush;
+      g.fillRect(0, 0, w, h);
+
+      // Lips
+      g.fillStyle = '#e83e63';
+      g.beginPath();
+      g.ellipse(w * 0.5, h * 0.60, 38, 13, 0, 0, Math.PI * 2);
+      g.fill();
+
+      // Shoulders / jacket
+      const coatGrad = g.createLinearGradient(0, h * 0.72, w, h);
+      coatGrad.addColorStop(0, '#3a4b7c');
+      coatGrad.addColorStop(1, '#1a1529');
+      g.fillStyle = coatGrad;
+      g.beginPath();
+      g.ellipse(w * 0.5, h * 0.92, 195, 125, 0, Math.PI, Math.PI * 2);
+      g.fill();
+
+      return c;
+    }
+
+    function boostSaturation(r, g, b, amount = 1.35) {
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      return [
+        Math.max(0, Math.min(255, lum + (r - lum) * amount)),
+        Math.max(0, Math.min(255, lum + (g - lum) * amount)),
+        Math.max(0, Math.min(255, lum + (b - lum) * amount))
+      ];
+    }
+
+    function buildGrid() {
+      if (!demoPortrait) demoPortrait = createDemoPortrait();
+      const source = loadedImage || demoPortrait;
+
+      cols = parseInt(densityInput.value, 10);
+      const aspect = source.height / source.width;
+      rows = Math.max(24, Math.round(cols * aspect * 0.62));
+
+      offscreen.width = cols;
+      offscreen.height = rows;
+      octx.clearRect(0, 0, cols, rows);
+      octx.drawImage(source, 0, 0, cols, rows);
+
+      const data = octx.getImageData(0, 0, cols, rows).data;
+      grid = [];
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const i = (r * cols + c) * 4;
+          const rawR = data[i];
+          const rawG = data[i + 1];
+          const rawB = data[i + 2];
+          const a = data[i + 3] / 255;
+
+          const lum = ((0.299 * rawR + 0.587 * rawG + 0.114 * rawB) / 255) * a;
+          if (lum < 0.05) continue;
+
+          // Slight contrast lift for crispness
+          const contrastLum = Math.max(0, Math.min(1, (lum - 0.12) * 1.18 + 0.12));
+          const [sr, sg, sb] = boostSaturation(rawR, rawG, rawB, 1.35);
+
+          const word = corpus[(r * 19 + c * 7) % corpus.length];
+          const ch = word[(c + r) % word.length];
+          const phase = ((r * 0.37 + c * 0.23) % (Math.PI * 2));
+
+          grid.push({
+            r, c,
+            lum: contrastLum,
+            rgb: [Math.round(sr), Math.round(sg), Math.round(sb)],
+            ch,
+            word,
+            phase
+          });
+        }
+      }
+    }
+
+    function render(timeMs = 0) {
+      const t = motionOn ? timeMs * 0.001 : 0;
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+
+      ctx.fillStyle = '#050507';
+      ctx.fillRect(0, 0, W, H);
+
+      if (!grid.length) return;
+
+      const source = loadedImage || demoPortrait;
+      const aspect = source.height / source.width;
+
+      const autoZoom = motionOn ? 1 + Math.sin(t * 0.45) * 0.04 : 1;
+      const autoPanX = motionOn ? Math.cos(t * 0.32) * 14 : 0;
+      const autoPanY = motionOn ? Math.sin(t * 0.28) * 10 : 0;
+
+      const baseScale = cam.scale * autoZoom;
+      const cellW = Math.min(W * 0.88, (H * 0.86) / aspect) / cols;
+      const cellH = (cellW * aspect * cols) / rows;
+      const totalW = cols * cellW;
+      const totalH = rows * cellH;
+
+      const originX = W / 2 + cam.x + autoPanX;
+      const originY = H / 2 + cam.y + autoPanY;
+
+      // Subtle color-ghosted photo underlay for extra clarity
+      if (ghostOn && source) {
+        ctx.save();
+        ctx.translate(originX, originY);
+        ctx.scale(baseScale, baseScale);
+        ctx.globalAlpha = colorModeSelect.value === 'bw' ? 0.14 : 0.26;
+        ctx.filter = colorModeSelect.value === 'bw' ? 'grayscale(1) contrast(1.2)' : 'saturate(1.25) contrast(1.15)';
+        ctx.drawImage(source, -totalW / 2, -totalH / 2, totalW, totalH);
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.translate(originX, originY);
+      ctx.scale(baseScale, baseScale);
+      ctx.translate(-totalW / 2, -totalH / 2);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      const mode = colorModeSelect.value;
+
+      for (let i = 0; i < grid.length; i++) {
+        const cell = grid[i];
+
+        // Moving text drift (smooth wave without losing portrait shape)
+        const driftX = motionOn ? Math.sin(t * 1.4 + cell.phase) * (cellW * 0.42) : 0;
+        const driftY = motionOn ? Math.cos(t * 1.15 + cell.phase * 1.3) * (cellH * 0.28) : 0;
+
+        const x = cell.c * cellW + driftX;
+        const y = cell.r * cellH + driftY;
+
+        // Spotlight calculation in screen space
+        const sx = originX + (x - totalW / 2) * baseScale;
+        const sy = originY + (y - totalH / 2) * baseScale;
+        const dist = Math.hypot(sx - pointer.x, sy - pointer.y);
+        const spot = spotlightOn ? Math.max(0, 1 - dist / 200) : 0;
+
+        let [rCol, gCol, bCol] = cell.rgb;
+
+        if (mode === 'bw') {
+          const gVal = Math.floor(75 + cell.lum * 180);
+          rCol = gCol = bCol = gVal;
+        } else if (mode === 'crimson') {
+          const lumBoost = 70 + cell.lum * 185;
+          rCol = Math.min(255, Math.floor(lumBoost * 1.15));
+          gCol = Math.floor(lumBoost * 0.28 * (0.5 + (cell.rgb[1] / 255)));
+          bCol = Math.floor(lumBoost * 0.42 * (0.5 + (cell.rgb[2] / 255)));
+        } else {
+          // Full color + subtle brightness floor so dark hair/shadows stay readable
+          rCol = Math.min(255, Math.floor(rCol * 0.88 + cell.lum * 45));
+          gCol = Math.min(255, Math.floor(gCol * 0.88 + cell.lum * 45));
+          bCol = Math.min(255, Math.floor(bCol * 0.88 + cell.lum * 45));
+        }
+
+        // Blend warm crimson/amber spotlight
+        if (spot > 0) {
+          rCol = Math.min(255, Math.floor(rCol + spot * 110));
+          gCol = Math.max(0, Math.floor(gCol * (1 - spot * 0.25) + spot * 25));
+          bCol = Math.max(0, Math.floor(bCol * (1 - spot * 0.2) + spot * 45));
+        }
+
+        const pulse = motionOn ? 0.08 * Math.sin(t * 2.2 + cell.phase) : 0;
+        const alpha = Math.max(0.2, Math.min(1, 0.38 + cell.lum * 0.62 + spot * 0.25 + pulse));
+        const fontSize = Math.max(6, cellW * (0.95 + cell.lum * 0.52));
+
+        ctx.font = `${cell.lum > 0.62 ? '700' : '400'} ${fontSize.toFixed(1)}px "Courier New", monospace`;
+        ctx.fillStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${alpha.toFixed(2)})`;
+
+        const showWord = baseScale > 2.2 && (cell.c % 4 === 0) && (cell.r % 2 === 0);
+        const label = showWord ? cell.word : cell.ch;
+        ctx.fillText(label, x, y);
+      }
+
+      ctx.restore();
+    }
+
+    function loop(now) {
+      render(now);
+      requestAnimationFrame(loop);
+    }
+
+    // Events: Upload photo
+    imgUpload.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          loadedImage = img;
+          buildGrid();
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    customWordInput.addEventListener('input', () => {
+      const val = customWordInput.value.trim();
+      corpus = val ? [val] : [...DEFAULT_CORPUS];
+      buildGrid();
+    });
+
+    densityInput.addEventListener('input', buildGrid);
+    colorModeSelect.addEventListener('change', () => render(performance.now()));
+
+    toggleMotionBtn.addEventListener('click', () => {
+      motionOn = !motionOn;
+      toggleMotionBtn.textContent = `Motion: ${motionOn ? 'ON' : 'OFF'}`;
+    });
+
+    toggleGhostBtn.addEventListener('click', () => {
+      ghostOn = !ghostOn;
+      toggleGhostBtn.textContent = `Ghost: ${ghostOn ? 'ON' : 'OFF'}`;
+    });
+
+    toggleSpotBtn.addEventListener('click', () => {
+      spotlightOn = !spotlightOn;
+      toggleSpotBtn.textContent = `Spotlight: ${spotlightOn ? 'ON' : 'OFF'}`;
+    });
+
+    resetCamBtn.addEventListener('click', () => {
+      cam = { x: 0, y: 0, scale: 1 };
+    });
+
+    // Zoom & Pan
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      cam.scale = Math.max(0.6, Math.min(6, cam.scale * factor));
+    }, { passive: false });
+
+    canvas.addEventListener('mousedown', (e) => {
+      isDragging = true;
+      dragStart = { x: e.clientX - cam.x, y: e.clientY - cam.y };
+    });
+    window.addEventListener('mouseup', () => { isDragging = false; });
+    window.addEventListener('mousemove', (e) => {
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
+      if (isDragging) {
+        cam.x = e.clientX - dragStart.x;
+        cam.y = e.clientY - dragStart.y;
+      }
+    });
+
+    resize();
+    buildGrid();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
