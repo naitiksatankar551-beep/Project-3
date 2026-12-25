@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ASCII Reel Studio (9:16)</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #090b0e;
+      color: #f3f4f6;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 12px;
+    }
+    .controls {
+      width: min(520px, 100%);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: #141820;
+      padding: 10px;
+      border-radius: 12px;
+      font-size: 12px;
+      align-items: center;
+    }
+    .controls label { display: flex; align-items: center; gap: 4px; }
+    button, input[type="file"] { font-size: 12px; }
+    button {
+      background: #2563eb;
+      color: #fff;
+      border: 0;
+      padding: 7px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    button.secondary { background: #262d3a; }
+    .phone-frame {
+      width: min(390px, 94vw);
+      aspect-ratio: 9 / 16;
+      background: #000;
+      border-radius: 24px;
+      overflow: hidden;
+      position: relative;
+      border: 2px solid #222834;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .caption {
+      position: absolute;
+      top: 14%;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-weight: 700;
+      font-size: 18px;
+      color: #f5c451;
+      text-shadow: 0 2px 12px rgba(0,0,0,0.85);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="controls">
+    <label>Photo <input id="photoInput" type="file" accept="image/*" /></label>
+    <label>Song <input id="audioInput" type="file" accept="audio/*" /></label>
+    <button id="playBtn">Play Reel</button>
+    <button id="recordBtn" class="secondary">Record WebM</button>
+    <label>Zoom <input id="zoomRange" type="range" min="1" max="3.2" step="0.05" value="1" /></label>
+    <label>Cols <input id="colsRange" type="range" min="70" max="170" value="115" /></label>
+    <span id="status">Photo select karo</span>
+  </div>
+
+  <div class="phone-frame" id="frame">
+    <canvas id="reelCanvas" width="1080" height="1920"></canvas>
+    <div class="caption" id="caption">I had Python</div>
+  </div>
+
+  <audio id="song" preload="auto"></audio>
+
+  <script>
+    const CHARS = " .:-=+*#%@";
+    const canvas = document.getElementById("reelCanvas");
+    const ctx = canvas.getContext("2d");
+    const off = document.createElement("canvas");
+    const offCtx = off.getContext("2d");
+
+    const photoInput = document.getElementById("photoInput");
+    const audioInput = document.getElementById("audioInput");
+    const song = document.getElementById("song");
+    const zoomRange = document.getElementById("zoomRange");
+    const colsRange = document.getElementById("colsRange");
+    const statusEl = document.getElementById("status");
+    const captionEl = document.getElementById("caption");
+
+    let img = null;
+    let focusX = 0.5;
+    let focusY = 0.38; // default upper-middle for portrait faces
+    let asciiGrid = null;
+    let rafId = null;
+
+    async function detectFaceFocus(image) {
+      focusX = 0.5;
+      focusY = 0.38;
+      if ("FaceDetector" in window) {
+        try {
+          const detector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 1 });
+          const faces = await detector.detect(image);
+          if (faces.length > 0) {
+            const box = faces[0].boundingBox;
+            focusX = (box.x + box.width * 0.5) / image.width;
+            focusY = (box.y + box.height * 0.45) / image.height;
+          }
+        } catch (_) {}
+      }
+    }
+
+    function buildAsciiGrid() {
+      if (!img) return;
+      const cols = Number(colsRange.value);
+      const cellW = 9.4;
+      const cellH = 15.5;
+      const rows = Math.max(1, Math.round((img.height / img.width) * cols * (cellW / cellH)));
+
+      off.width = cols;
+      off.height = rows;
+      offCtx.drawImage(img, 0, 0, cols, rows);
+      const { data } = offCtx.getImageData(0, 0, cols, rows);
+
+      const cells = [];
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const i = (y * cols + x) * 4;
+          const r = data[i], g = data[i + 1], b = data[i + 2];
+          const lum = Math.pow((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255, 0.85);
+          const ch = CHARS[Math.min(CHARS.length - 1, Math.floor(lum * CHARS.length))];
+          cells.push({ x, y, r, g, b, ch });
+        }
+      }
+      asciiGrid = { cols, rows, cellW, cellH, cells };
+    }
+
+    function drawFrame(tNorm) {
+      ctx.fillStyle = "#05070a";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (!asciiGrid) return;
+
+      const { cols, rows, cellW, cellH, cells } = asciiGrid;
+      const artW = cols * cellW;
+      const artH = rows * cellH;
+
+      // Phase 1 (0..0.22): code lines
+      // Phase 2 (0.22..1.0): ASCII reveal + smooth face zoom
+      const manualZoom = Number(zoomRange.value);
+      const zoomProgress = Math.max(0, (tNorm - 0.35) / 0.65);
+      const zoom = Math.max(manualZoom, 1 + zoomProgress * 1.65);
+
+      const focusPxX = focusX * artW;
+      const focusPxY = focusY * artH;
+
+      const baseScale = Math.min((canvas.width * 0.94) / artW, (canvas.height * 0.52) / artH);
+
+      ctx.save();
+      ctx.translate(canvas.width / 2, canvas.height * 0.56);
+      ctx.scale(baseScale * zoom, baseScale * zoom);
+      ctx.translate(-focusPxX, -focusPxY);
+
+      if (tNorm < 0.22) {
+        captionEl.textContent = "Bro had a vision..";
+        ctx.fillStyle = "#22c55e";
+        ctx.font = "16px ui-monospace, monospace";
+        for (let i = 0; i < 38; i++) {
+          ctx.fillText(`def render_ascii(frame_${i}): return rgb_glyphs[i % 10]`, 0, i * 24);
+        }
+      } else {
+        captionEl.textContent = "I had Python";
+        const reveal = Math.min(1, (tNorm - 0.22) / 0.35);
+        ctx.font = `${cellH}px ui-monospace, monospace`;
+        ctx.textBaseline = "top";
+
+        for (let i = 0; i < cells.length; i++) {
+          const c = cells[i];
+          const threshold = (c.y / rows) * 0.75 + ((i % 7) / 7) * 0.25;
+          if (threshold > reveal) continue;
+          ctx.fillStyle = `rgb(${c.r},${c.g},${c.b})`;
+          ctx.fillText(c.ch, c.x * cellW, c.y * cellH);
+        }
+      }
+      ctx.restore();
+    }
+
+    function playSequence(durationMs = 9000) {
+      cancelAnimationFrame(rafId);
+      const start = performance.now();
+      if (song.src) {
+        song.currentTime = 0;
+        song.play().catch(() => {});
+      }
+      const tick = (now) => {
+        const tNorm = Math.min(1, (now - start) / durationMs);
+        drawFrame(tNorm);
+        if (tNorm < 1) {
+          rafId = requestAnimationFrame(tick);
+        } else {
+          song.pause();
+        }
+      };
+      rafId = requestAnimationFrame(tick);
+    }
+
+    // Tap on phone screen to set exact face zoom center
+    document.getElementById("frame").addEventListener("click", (e) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      focusX = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      focusY = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+      drawFrame(0.95);
+      statusEl.textContent = `Focus: ${Math.round(focusX*100)}%, ${Math.round(focusY*100)}%`;
+    });
+
+    photoInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const loaded = new Image();
+      loaded.onload = async () => {
+        img = loaded;
+        await detectFaceFocus(img);
+        buildAsciiGrid();
+        playSequence(9000);
+        statusEl.textContent = "Ready (tap face to adjust zoom)";
+      };
+      loaded.src = URL.createObjectURL(file);
+    });
+
+    audioInput.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      song.src = URL.createObjectURL(file);
+      statusEl.textContent = "Song attached";
+    });
+
+    colsRange.addEventListener("input", () => { buildAsciiGrid(); drawFrame(0.9); });
+    zoomRange.addEventListener("input", () => drawFrame(0.9));
+    document.getElementById("playBtn").addEventListener("click", () => playSequence(9000));
+
+    document.getElementById("recordBtn").addEventListener("click", () => {
+      if (!asciiGrid) return;
+      const stream = canvas.captureStream(30);
+      const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+      const chunks = [];
+      recorder.ondataavailable = (ev) => chunks.push(ev.data);
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: "video/webm" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "ascii-reel.webm";
+        a.click();
+        statusEl.textContent = "WebM downloaded";
+      };
+      recorder.start();
+      statusEl.textContent = "Recording 9s...";
+      playSequence(9000);
+      setTimeout(() => recorder.stop(), 9100);
+    });
+  </script>
+</body>
+</html>
