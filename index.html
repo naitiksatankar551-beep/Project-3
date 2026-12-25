@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Dot Portrait</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050507;
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+
+    /* Starting White Page */
+    #splash {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      background: #ffffff;
+      color: #111111;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      opacity: 1;
+      transition: opacity 0.6s ease;
+    }
+    #splash.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    #nameDisplay {
+      font-size: clamp(28px, 7vw, 56px);
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-align: center;
+      padding: 0 24px;
+    }
+    #openSetupBtn {
+      margin-top: 18px;
+      background: transparent;
+      border: 1px solid rgba(0, 0, 0, 0.18);
+      color: #222;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    /* Setup Drawer (only opened manually) */
+    #setupModal {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    #setupModal.open { display: flex; }
+    .card {
+      width: 100%;
+      max-width: 360px;
+      background: #121418;
+      color: #f3f5f7;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card h3 { font-size: 16px; font-weight: 600; }
+    .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #b8c0c8; }
+    .field input[type="text"] {
+      background: #1b1f26;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #fff;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 14px;
+      outline: none;
+    }
+    .field input[type="file"] { font-size: 12px; color: #d8dee4; }
+    .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px; }
+    .actions button {
+      border: none;
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    #cancelSetup { background: #262b34; color: #e5e9ef; }
+    #saveAndStart { background: #00e676; color: #05130a; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <div id="splash">
+    <div id="nameDisplay">YOUR NAME</div>
+    <button id="openSetupBtn" type="button">Setup (JPG / MP3 / Name)</button>
+  </div>
+
+  <div id="setupModal">
+    <div class="card">
+      <h3>Customize</h3>
+      <div class="field">
+        <label for="nameInput">Name (on white screen)</label>
+        <input id="nameInput" type="text" value="YOUR NAME" maxlength="40" />
+      </div>
+      <div class="field">
+        <label for="photoInput">Photo (JPG / PNG — not shown directly)</label>
+        <input id="photoInput" type="file" accept="image/jpeg,image/jpg,image/png,image/webp" />
+      </div>
+      <div class="field">
+        <label for="audioInput">Song (MP3)</label>
+        <input id="audioInput" type="file" accept="audio/mpeg,audio/mp3,audio/*" />
+      </div>
+      <div class="actions">
+        <button id="cancelSetup" type="button">Close</button>
+        <button id="saveAndStart" type="button">Start (2s)</button>
+      </div>
+    </div>
+  </div>
+
+  <audio id="bgAudio" preload="auto"></audio>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const splash = document.getElementById('splash');
+    const nameDisplay = document.getElementById('nameDisplay');
+    const openSetupBtn = document.getElementById('openSetupBtn');
+    const setupModal = document.getElementById('setupModal');
+    const nameInput = document.getElementById('nameInput');
+    const photoInput = document.getElementById('photoInput');
+    const audioInput = document.getElementById('audioInput');
+    const cancelSetup = document.getElementById('cancelSetup');
+    const saveAndStart = document.getElementById('saveAndStart');
+    const bgAudio = document.getElementById('bgAudio');
+
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    let particles = [];
+    let currentSource = null;
+    let splashTimer = null;
+    let audioReady = false;
+    let wantsPlayAudio = false;
+    let pulses = []; // { x, y, radius, life }
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (currentSource) buildDotsFromSource(currentSource);
+    }
+
+    window.addEventListener('resize', resize);
+
+    function makeDefaultSource() {
+      const c = document.createElement('canvas');
+      c.width = 360;
+      c.height = 640;
+      const g = c.getContext('2d');
+      g.fillStyle = '#050507';
+      g.fillRect(0, 0, c.width, c.height);
+      const grad = g.createRadialGradient(180, 290, 25, 180, 310, 190);
+      grad.addColorStop(0, '#fff3c4');
+      grad.addColorStop(0.5, '#d6a449');
+      grad.addColorStop(1, '#0b0d10');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.ellipse(180, 310, 105, 155, 0, 0, Math.PI * 2);
+      g.fill();
+      return c;
+    }
+
+    function buildDotsFromSource(source) {
+      // Full-screen cover mapping (phone/portrait friendly, zero raw image displayed)
+      const cols = Math.min(135, Math.max(72, Math.floor(width / 5.5)));
+      const aspect = height / width;
+      const rows = Math.max(90, Math.round(cols * aspect));
+
+      const off = document.createElement('canvas');
+      off.width = cols;
+      off.height = rows;
+      const octx = off.getContext('2d');
+
+      const srcW = source.naturalWidth || source.width;
+      const srcH = source.naturalHeight || source.height;
+      const targetRatio = cols / rows;
+      const srcRatio = srcW / srcH;
+
+      let sx = 0, sy = 0, sw = srcW, sh = srcH;
+      if (srcRatio > targetRatio) {
+        sw = srcH * targetRatio;
+        sx = (srcW - sw) / 2;
+      } else {
+        sh = srcW / targetRatio;
+        sy = (srcH - sh) / 2;
+      }
+
+      octx.drawImage(source, sx, sy, sw, sh, 0, 0, cols, rows);
+      const data = octx.getImageData(0, 0, cols, rows).data;
+
+      const cellX = width / cols;
+      const cellY = height / rows;
+      const nextParticles = [];
+
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const i = (y * cols + x) * 4;
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const a = data[i + 3];
+          const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+          if (a < 30 || lum < 0.06) continue;
+
+          nextParticles.push({
+            x: Math.random() * width,
+            y: Math.random() * height,
+            tx: (x + 0.5) * cellX,
+            ty: (y + 0.5) * cellY,
+            vx: (Math.random() - 0.5) * 4,
+            vy: (Math.random() - 0.5) * 4,
+            r, g, b, lum,
+            baseRadius: Math.max(1.1, Math.min(cellX, cellY) * (0.22 + lum * 0.42)),
+            driftPhase: Math.random() * Math.PI * 2,
+            floatBoost: 0
+          });
+        }
+      }
+      particles = nextParticles;
+    }
+
+    function tryPlayAudio() {
+      if (!audioReady || !wantsPlayAudio) return;
+      bgAudio.play().catch(() => {});
+    }
+
+    function startSplashSequence() {
+      clearTimeout(splashTimer);
+      nameDisplay.textContent = (nameInput.value || 'YOUR NAME').trim() || 'YOUR NAME';
+      splash.classList.remove('hidden');
+
+      splashTimer = setTimeout(() => {
+        splash.classList.add('hidden');
+        tryPlayAudio();
+      }, 2000);
+    }
+
+    openSetupBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearTimeout(splashTimer);
+      setupModal.classList.add('open');
+    });
+
+    cancelSetup.addEventListener('click', () => {
+      setupModal.classList.remove('open');
+      startSplashSequence();
+    });
+
+    photoInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        currentSource = img;
+        buildDotsFromSource(img);
+        URL.revokeObjectURL(url);
+      };
+      img.src = url;
+    });
+
+    audioInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      bgAudio.src = url;
+      bgAudio.loop = true;
+      audioReady = true;
+      wantsPlayAudio = true;
+    });
+
+    saveAndStart.addEventListener('click', () => {
+      setupModal.classList.remove('open');
+      startSplashSequence();
+    });
+
+    // Tap/Click anywhere -> nearby dots gently float outward and settle back
+    canvas.addEventListener('pointerdown', (e) => {
+      tryPlayAudio();
+      const px = e.clientX;
+      const py = e.clientY;
+      const radius = Math.min(width, height) * 0.24;
+
+      pulses.push({ x: px, y: py, radius, life: 1 });
+
+      for (const p of particles) {
+        const dx = p.x - px;
+        const dy = p.y - py;
+        const dist = Math.hypot(dx, dy);
+        if (dist < radius) {
+          const factor = 1 - dist / radius;
+          const angle = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.6;
+          const force = (1.5 + Math.random() * 3.2) * factor;
+          p.vx += Math.cos(angle) * force;
+          p.vy += Math.sin(angle) * force;
+          p.floatBoost = Math.max(p.floatBoost, factor);
+        }
+      }
+    });
+
+    // Hidden re-open shortcuts: 'R' key or double-tap top-left corner
+    window.addEventListener('keydown', (e) => {
+      if (e.key.toLowerCase() === 'r') {
+        clearTimeout(splashTimer);
+        setupModal.classList.add('open');
+      }
+    });
+    let lastTopTap = 0;
+    window.addEventListener('pointerdown', (e) => {
+      if (e.clientX < 70 && e.clientY < 70) {
+        const now = Date.now();
+        if (now - lastTopTap < 350) {
+          clearTimeout(splashTimer);
+          setupModal.classList.add('open');
+        }
+        lastTopTap = now;
+      }
+    });
+
+    let t = 0;
+    function animate() {
+      t += 0.02;
+      ctx.fillStyle = 'rgba(5, 5, 7, 0.34)';
+      ctx.fillRect(0, 0, width, height);
+
+      for (const p of particles) {
+        const floatX = Math.cos(t + p.driftPhase) * (0.4 + p.floatBoost * 6);
+        const floatY = Math.sin(t * 0.9 + p.driftPhase) * (0.4 + p.floatBoost * 6);
+
+        const spring = p.floatBoost > 0.25 ? 0.012 : 0.035;
+        p.vx += (p.tx + floatX - p.x) * spring;
+        p.vy += (p.ty + floatY - p.y) * spring;
+
+        p.vx *= 0.91;
+        p.vy *= 0.91;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.floatBoost *= 0.965;
+
+        ctx.fillStyle = `rgb(${p.r}, ${p.g}, ${p.b})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.baseRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    currentSource = makeDefaultSource();
+    resize();
+    startSplashSequence();
+    animate();
+  </script>
+</body>
+</html>
