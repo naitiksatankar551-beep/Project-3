@@ -1,0 +1,401 @@
+:root {
+  --bg: #050203;
+  --pink: #ff6fa8;
+  --red: #ff2a4b;
+  --rose: #ffd6e6;
+  --glow-pink: rgba(255, 111, 168, 0.85);
+  --glow-red: rgba(255, 42, 75, 0.75);
+  --mono: "IBM Plex Mono", monospace;
+  --serif: "Cormorant Garamond", Georgia, serif;
+  --display: "Playfair Display", Georgia, serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+  color: #fff;
+  overflow: hidden;
+  font-family: var(--mono);
+  -webkit-font-smoothing: antialiased;
+  touch-action: manipulation;
+}
+
+#sourcePhoto {
+  display: none;
+}
+
+.stage {
+  position: relative;
+  width: 100vw;
+  height: 100dvh;
+  max-width: 540px;
+  margin: 0 auto;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, #1a070d 0%, #070204 58%, #020102 100%);
+  box-shadow: 0 0 80px rgba(0, 0, 0, 0.9);
+}
+
+/* 1. Black-and-white photo layer */
+.photo-layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: scale(1.12);
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.photo-layer img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 30%;
+  filter: grayscale(100%) contrast(1.28) brightness(0.88);
+  display: block;
+}
+
+.photo-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 42%, transparent 25%, rgba(5, 2, 3, 0.85) 85%),
+    linear-gradient(to bottom, rgba(5, 2, 3, 0.72) 0%, transparent 22%, transparent 72%, rgba(5, 2, 3, 0.92) 100%);
+}
+
+/* 2. Typographic portrait canvas */
+.mosaic-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+/* 3. Multilingual word wall */
+.word-wall {
+  position: absolute;
+  inset: -12%;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: 8px 14px;
+  padding: 20px;
+  opacity: 1;
+  transform: scale(1);
+  will-change: transform, opacity;
+  pointer-events: none;
+  filter: drop-shadow(0 0 8px rgba(255, 80, 130, 0.35));
+}
+
+.wall-word {
+  font-family: var(--serif);
+  font-size: clamp(1rem, 4.4vw, 1.8rem);
+  font-weight: 500;
+  line-height: 1.05;
+  color: rgba(255, 232, 240, 0.82);
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+  text-shadow:
+    0 0 6px rgba(255, 111, 168, 0.45),
+    0 0 18px rgba(255, 42, 75, 0.25);
+}
+
+.wall-word.accent {
+  color: #fff;
+  text-shadow:
+    0 0 8px var(--glow-pink),
+    0 0 22px var(--glow-red);
+}
+
+/* 4. Center hero "I'm sorry" */
+.hero-sorry {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(1);
+  font-family: var(--serif);
+  font-size: clamp(2.8rem, 12vw, 4.6rem);
+  font-weight: 500;
+  color: #fff;
+  white-space: nowrap;
+  z-index: 6;
+  text-shadow:
+    0 0 10px rgba(255, 255, 255, 0.85),
+    0 0 24px var(--glow-pink),
+    0 0 48px var(--glow-red);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* RGB Chromatic Aberration */
+.rgb-text {
+  position: relative;
+}
+
+.rgb-text::before,
+.rgb-text::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.65;
+  mix-blend-mode: screen;
+}
+
+.rgb-text::before {
+  color: #ff2a5f;
+  transform: translate(-2px, 0);
+  animation: rgbShiftA 2.8s steps(2, end) infinite;
+}
+
+.rgb-text::after {
+  color: #5cf2ff;
+  transform: translate(2px, 0);
+  animation: rgbShiftB 3.1s steps(2, end) infinite;
+}
+
+/* 5. Spotlight & callout */
+.spotlight {
+  position: absolute;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  left: 50%;
+  top: 48%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(
+    circle,
+    rgba(255, 92, 148, 0.42) 0%,
+    rgba(255, 36, 72, 0.22) 38%,
+    rgba(255, 36, 72, 0) 72%
+  );
+  mix-blend-mode: screen;
+  filter: blur(12px);
+  opacity: 0;
+  z-index: 7;
+  pointer-events: none;
+  will-change: left, top, opacity;
+}
+
+.callout {
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  transform: translate(-50%, 0);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 3px;
+  background: rgba(12, 4, 8, 0.72);
+  border: 1px solid rgba(255, 111, 168, 0.45);
+  box-shadow: 0 0 18px rgba(255, 42, 75, 0.3);
+  font-size: 0.62rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ffe8f1;
+  white-space: nowrap;
+  opacity: 0;
+  z-index: 9;
+  pointer-events: none;
+}
+
+.callout-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pink);
+  box-shadow: 0 0 8px var(--glow-pink);
+}
+
+/* 6. Top caption */
+.top-caption {
+  position: absolute;
+  top: 11%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 90%;
+  text-align: center;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: clamp(1.1rem, 4.4vw, 1.45rem);
+  color: rgba(255, 240, 246, 0.95);
+  text-shadow: 0 0 14px rgba(255, 111, 168, 0.45);
+  letter-spacing: 0.03em;
+  z-index: 10;
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* 7. Bottom "please forgive me" */
+.forgive-wrap {
+  position: absolute;
+  bottom: 13%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 92%;
+  text-align: center;
+  opacity: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.forgive-text {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: clamp(2.1rem, 8.8vw, 3.2rem);
+  line-height: 1.05;
+  color: #ff9ec2;
+  text-shadow:
+    0 0 10px rgba(255, 42, 75, 0.95),
+    0 0 28px rgba(255, 42, 75, 0.7),
+    0 0 48px rgba(255, 111, 168, 0.5);
+}
+
+.forgive-sub {
+  margin-top: 8px;
+  font-size: 0.54rem;
+  letter-spacing: 0.24em;
+  color: rgba(255, 224, 236, 0.75);
+}
+
+/* HUD */
+.hud {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.52rem;
+  letter-spacing: 0.14em;
+  color: rgba(255, 220, 232, 0.48);
+  z-index: 12;
+  pointer-events: none;
+}
+
+.hud-top {
+  top: 14px;
+  align-items: flex-start;
+}
+
+.hud-right {
+  font-size: 1rem;
+  line-height: 0.8;
+  color: rgba(255, 220, 232, 0.65);
+}
+
+.hud-bottom {
+  bottom: 14px;
+  font-size: 0.5rem;
+}
+
+.hud-active {
+  color: var(--pink);
+  text-shadow: 0 0 8px var(--glow-pink);
+}
+
+/* VHS Glitch & Scanlines & Film Grain */
+.glitch-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 16px;
+  top: -20px;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    rgba(255, 111, 168, 0.22),
+    rgba(92, 242, 255, 0.18),
+    transparent
+  );
+  mix-blend-mode: screen;
+  opacity: 0;
+  z-index: 14;
+  pointer-events: none;
+}
+
+.scanlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.045) 0px,
+    rgba(255, 255, 255, 0.045) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  opacity: 0.6;
+  z-index: 15;
+  pointer-events: none;
+}
+
+.film-grain {
+  position: absolute;
+  inset: -20%;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.24'/%3E%3C/svg%3E");
+  opacity: 0.28;
+  mix-blend-mode: overlay;
+  animation: grainShift 0.45s steps(2) infinite;
+  z-index: 16;
+  pointer-events: none;
+}
+
+.vignette-frame {
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 90px rgba(0, 0, 0, 0.88);
+  z-index: 17;
+  pointer-events: none;
+}
+
+.replay-btn {
+  position: absolute;
+  top: 42px;
+  right: 14px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 111, 168, 0.45);
+  background: rgba(12, 4, 8, 0.55);
+  color: #ffd6e6;
+  font-size: 0.95rem;
+  display: grid;
+  place-items: center;
+  z-index: 20;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+
+@keyframes grainShift {
+  0% { transform: translate(0, 0); }
+  25% { transform: translate(-2%, 1%); }
+  50% { transform: translate(1%, -2%); }
+  75% { transform: translate(-1%, -1%); }
+  100% { transform: translate(0, 0); }
+}
+
+@keyframes rgbShiftA {
+  0%, 88%, 100% { transform: translate(-1.5px, 0); opacity: 0.45; }
+  90% { transform: translate(-4px, 1px); opacity: 0.85; }
+  94% { transform: translate(2px, -1px); opacity: 0.65; }
+}
+
+@keyframes rgbShiftB {
+  0%, 85%, 100% { transform: translate(1.5px, 0); opacity: 0.45; }
+  88% { transform: translate(4px, -1px); opacity: 0.85; }
+  92% { transform: translate(-2px, 1px); opacity: 0.65; }
+}
